@@ -3,7 +3,7 @@ module github.com/codacy/codacy-trivy
 go 1.26.8
 
 require (
-	github.com/CycloneDX/cyclonedx-go v0.11.0
+	github.com/CycloneDX/cyclonedx-go v0.12.0
 	github.com/aquasecurity/trivy v0.74.0 // Also update .circle/config.yml
 	github.com/aquasecurity/trivy-db v0.0.0-20260813095258-0e0340a01b57
 	github.com/codacy/codacy-engine-golang-seed/v8 v8.0.4
