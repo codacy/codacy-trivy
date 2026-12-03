@@ -180,33 +180,32 @@ workflows:
             docker push --all-tags "codacy/$CIRCLE_PROJECT_REPONAME"
           requires:
             - publish_docker_local
-      - codacy/mirror_to_ecr:
+      # Each environment gets fresh databases in the codacy-trivy version it runs,
+      # which can be older than the latest release.
+      - codacy/publish_docker:
+          name: refresh_dbs_ecr_integration
           context: CodacyAWS
-          name: mirror_to_ecr_integration
+          ecr_login: true
           aws_profile: integration
-          source_name: codacy/codacy-trivy
-          mirror_name: codacy/codacy-trivy
-          source_tag: $(cat .previous_version)
-          overwrite_only_existing: true
+          cmd: scripts/refresh_deployed_image_dbs.sh
           requires:
-            - publish_dockerhub
-      - codacy/mirror_to_ecr:
+            - install_trivy_and_download_dbs
+            - build_openssf_malicious_package_index
+      - codacy/publish_docker:
+          name: refresh_dbs_ecr_staging
           context: CodacyAWS
-          name: mirror_to_ecr_staging
+          ecr_login: true
           aws_profile: staging
-          source_name: codacy/codacy-trivy
-          mirror_name: codacy/codacy-trivy
-          source_tag: $(cat .previous_version)
-          overwrite_only_existing: true
+          cmd: scripts/refresh_deployed_image_dbs.sh
           requires:
-            - publish_dockerhub
-      - codacy/mirror_to_ecr:
+            - install_trivy_and_download_dbs
+            - build_openssf_malicious_package_index
+      - codacy/publish_docker:
+          name: refresh_dbs_ecr_production
           context: CodacyAWS
-          name: mirror_to_ecr_production
+          ecr_login: true
           aws_profile: production
-          source_name: codacy/codacy-trivy
-          mirror_name: codacy/codacy-trivy
-          source_tag: $(cat .previous_version)
-          overwrite_only_existing: true
+          cmd: scripts/refresh_deployed_image_dbs.sh
           requires:
-            - publish_dockerhub
+            - install_trivy_and_download_dbs
+            - build_openssf_malicious_package_index
