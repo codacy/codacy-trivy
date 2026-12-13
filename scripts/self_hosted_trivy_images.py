@@ -11,7 +11,7 @@ MAX_AGE_DAYS days and prints their images, one per line, without duplicates. Rel
 the annotation, Self-hosted 17.x and older, are skipped.
 
 The annotation is read from the repository index, or from the release's chart package when the
-index doesn't carry it.
+index doesn't carry it. Packages are only downloaded from the index's own scheme and host.
 
 CODACY_CHARTS_INDEX_URL overrides the index, for example with a file:// URL in tests.
 """
@@ -31,12 +31,22 @@ INDEX_URL = os.environ.get("CODACY_CHARTS_INDEX_URL", "https://charts.codacy.com
 CHART = "codacy"
 ANNOTATION = "codacy.com/trivy-image"
 MAX_AGE_DAYS = 183  # 6 months
+MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
+MAX_CHART_YAML_BYTES = 1024 * 1024
 IMAGE_PATTERN = re.compile(r"^codacy/codacy-trivy:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
+
+
+def origin(url):
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme, parts.netloc
 
 
 def fetch(url):
     with urllib.request.urlopen(url, timeout=60) as response:
-        return response.read()
+        data = response.read(MAX_DOWNLOAD_BYTES + 1)
+    if len(data) > MAX_DOWNLOAD_BYTES:
+        sys.exit(f"{url} is larger than {MAX_DOWNLOAD_BYTES} bytes")
+    return data
 
 
 def created_at(entry):
@@ -48,13 +58,21 @@ def created_at(entry):
 
 def annotation_from_package(entry):
     url = urllib.parse.urljoin(INDEX_URL, entry["urls"][0])
+    # An absolute URL in the index could point anywhere, including file://
+    if origin(url) != origin(INDEX_URL):
+        sys.exit(f"{CHART} {entry['version']}: package {url} isn't on the index's host")
     with tarfile.open(fileobj=io.BytesIO(fetch(url)), mode="r:gz") as package:
-        chart_yaml = package.extractfile(f"{CHART}/Chart.yaml")
-        metadata = yaml.safe_load(chart_yaml) if chart_yaml else {}
+        member = package.getmember(f"{CHART}/Chart.yaml")
+        if not member.isfile() or member.size > MAX_CHART_YAML_BYTES:
+            sys.exit(f"{CHART} {entry['version']}: unexpected Chart.yaml in {url}")
+        metadata = yaml.safe_load(package.extractfile(member)) or {}
     return (metadata.get("annotations") or {}).get(ANNOTATION)
 
 
 def main():
+    if origin(INDEX_URL)[0] not in ("https", "file"):
+        sys.exit(f"{INDEX_URL}: the index must be an https:// URL (or file:// in tests)")
+
     index = yaml.safe_load(fetch(INDEX_URL))
     cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=MAX_AGE_DAYS)
 

@@ -8,6 +8,10 @@
 # in the same workflow (.previous_version) is skipped: that job already ships it with these
 # databases.
 #
+# Each refreshed image keeps everything the published one has except /dist/cache/codacy-trivy
+# (scripts/fresh_dbs_dockerfile.py), and is pushed only if its platform and configuration match
+# the published image's. Multi-platform images are refused.
+#
 # Requires a docker login to Docker Hub.
 set -euo pipefail
 
@@ -26,6 +30,9 @@ if [[ -f .previous_version ]]; then
   skip="codacy/codacy-trivy:$(cat .previous_version)"
 fi
 
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
 for image in $images; do
   if [[ "$image" == "$skip" ]]; then
     echo "Skipping $image: publish_dockerhub pushes it"
@@ -33,20 +40,15 @@ for image in $images; do
   fi
 
   echo "Refreshing the databases of $image"
-  docker build --pull -t "$image" --build-arg DEPLOYED_IMAGE="$image" -f - . <<'EOF'
-ARG DEPLOYED_IMAGE
-FROM ${DEPLOYED_IMAGE} AS deployed
+  docker manifest inspect "$image" | python3 scripts/fresh_dbs_dockerfile.py single-platform
+  docker pull --quiet "$image"
+  docker image inspect "$image" > "$work/published.json"
+  python3 scripts/fresh_dbs_dockerfile.py dockerfile "$work/published.json" > "$work/Dockerfile"
+  platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}{{with .Variant}}/{{.}}{{end}}' "$image")
 
-FROM busybox
+  docker build --pull --provenance=false --platform "$platform" -t "$image" -f "$work/Dockerfile" .
+  docker image inspect "$image" > "$work/refreshed.json"
+  python3 scripts/fresh_dbs_dockerfile.py same-config "$work/published.json" "$work/refreshed.json"
 
-RUN adduser -u 2004 -D docker
-
-COPY --from=deployed --chown=docker:docker /dist/bin /dist/bin
-COPY --from=deployed --chown=docker:docker /docs /docs
-COPY --chown=docker:docker cache/ /dist/cache/codacy-trivy
-COPY --chown=docker:docker openssf-malicious-packages/openssf-malicious-packages-index.json.gz /dist/cache/codacy-trivy/openssf-malicious-packages-index.json.gz
-
-CMD [ "/dist/bin/codacy-trivy" ]
-EOF
   docker push "$image"
 done
