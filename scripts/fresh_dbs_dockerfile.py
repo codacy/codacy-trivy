@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-Helps scripts/refresh_self_hosted_image_dbs.sh refresh a published codacy-trivy image's databases.
+"""Helps scripts/refresh_self_hosted_image_dbs.sh refresh a published codacy-trivy image's databases.
 
 The refreshed image keeps everything the published one has (its files, user, environment,
 command and the rest of its configuration) except /dist/cache/codacy-trivy, which comes from
@@ -22,18 +21,33 @@ import sys
 
 REPOSITORY = "codacy/codacy-trivy"
 CACHE_DIR = "dist/cache/codacy-trivy"
-CONFIG_KEYS = ["Env", "Entrypoint", "Cmd", "User", "WorkingDir", "Labels", "ExposedPorts", "Volumes", "StopSignal"]
+OPENSSF_INDEX = "openssf-malicious-packages/openssf-malicious-packages-index.json.gz"
 PLATFORM_KEYS = ["Os", "Architecture", "Variant"]
-
-
-def inspect(path):
-    with open(path) as file:
-        return json.load(file)[0]
 
 
 def quoted(value):
     escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
     return f'"{escaped}"'
+
+
+# The image configuration the refreshed image restores, as Dockerfile instructions. ENTRYPOINT
+# comes before CMD, since ENTRYPOINT resets CMD.
+INSTRUCTIONS = {
+    "Env": lambda env: [f"ENV {name}={quoted(value)}" for name, _, value in (v.partition("=") for v in env)],
+    "Labels": lambda labels: [f"LABEL {quoted(name)}={quoted(value)}" for name, value in labels.items()],
+    "ExposedPorts": lambda ports: [f"EXPOSE {port}" for port in ports],
+    "Volumes": lambda volumes: [f"VOLUME {json.dumps(sorted(volumes))}"],
+    "WorkingDir": lambda directory: [f"WORKDIR {directory}"],
+    "User": lambda user: [f"USER {user}"],
+    "StopSignal": lambda signal: [f"STOPSIGNAL {signal}"],
+    "Entrypoint": lambda entrypoint: [f"ENTRYPOINT {json.dumps(entrypoint)}"],
+    "Cmd": lambda cmd: [f"CMD {json.dumps(cmd)}"],
+}
+
+
+def inspect(path):
+    with open(path, encoding="utf-8") as file:
+        return json.load(file)[0]
 
 
 def dockerfile(published_path):
@@ -49,45 +63,28 @@ def dockerfile(published_path):
         "FROM scratch",
         f"COPY --from=published --exclude={CACHE_DIR} / /",
         f"COPY --chown=docker:docker cache/ /{CACHE_DIR}",
-        "COPY --chown=docker:docker openssf-malicious-packages/openssf-malicious-packages-index.json.gz"
-        f" /{CACHE_DIR}/openssf-malicious-packages-index.json.gz",
+        f"COPY --chown=docker:docker {OPENSSF_INDEX} /{CACHE_DIR}/{OPENSSF_INDEX.split('/')[-1]}",
     ]
-    for variable in config.get("Env") or []:
-        name, _, value = variable.partition("=")
-        lines.append(f"ENV {name}={quoted(value)}")
-    for name, value in (config.get("Labels") or {}).items():
-        lines.append(f"LABEL {quoted(name)}={quoted(value)}")
-    for port in config.get("ExposedPorts") or {}:
-        lines.append(f"EXPOSE {port}")
-    if config.get("Volumes"):
-        lines.append(f"VOLUME {json.dumps(sorted(config['Volumes']))}")
-    if config.get("WorkingDir"):
-        lines.append(f"WORKDIR {config['WorkingDir']}")
-    if config.get("User"):
-        lines.append(f"USER {config['User']}")
-    if config.get("StopSignal"):
-        lines.append(f"STOPSIGNAL {config['StopSignal']}")
-    if config.get("Entrypoint"):
-        lines.append(f"ENTRYPOINT {json.dumps(config['Entrypoint'])}")
-    if config.get("Cmd"):
-        lines.append(f"CMD {json.dumps(config['Cmd'])}")
+    for key, render in INSTRUCTIONS.items():
+        if config.get(key):
+            lines += render(config[key])
     print("\n".join(lines))
 
 
-def same_config(published_path, refreshed_path):
-    def summary(image):
-        config = dict(image.get("Config") or {})
-        # No working directory and / are the same; BuildKit writes / for an image built from scratch
-        config["WorkingDir"] = config.get("WorkingDir") or "/"
-        return {key: image.get(key) or None for key in PLATFORM_KEYS} | {
-            key: config.get(key) or None for key in CONFIG_KEYS
-        }
+def summary(image):
+    config = dict(image.get("Config") or {})
+    # No working directory and / are the same; BuildKit writes / for an image built from scratch
+    config["WorkingDir"] = config.get("WorkingDir") or "/"
+    platform = {key: image.get(key) or None for key in PLATFORM_KEYS}
+    return platform | {key: config.get(key) or None for key in INSTRUCTIONS}
 
+
+def same_config(published_path, refreshed_path):
     published, refreshed = summary(inspect(published_path)), summary(inspect(refreshed_path))
     differences = [key for key in published if published[key] != refreshed[key]]
+    for key in differences:
+        print(f"{key}: published {published[key]!r}, refreshed {refreshed[key]!r}")
     if differences:
-        for key in differences:
-            print(f"{key}: published {published[key]!r}, refreshed {refreshed[key]!r}")
         sys.exit("The refreshed image's configuration differs from the published one")
 
 
@@ -102,13 +99,9 @@ def single_platform():
         sys.exit(f"Multi-platform image ({len(platforms)} platforms): refreshing it would drop all but one")
 
 
+COMMANDS = {"dockerfile": dockerfile, "same-config": same_config, "single-platform": single_platform}
+
 if __name__ == "__main__":
-    command, arguments = sys.argv[1], sys.argv[2:]
-    if command == "dockerfile":
-        dockerfile(*arguments)
-    elif command == "same-config":
-        same_config(*arguments)
-    elif command == "single-platform":
-        single_platform()
-    else:
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
         sys.exit(__doc__)
+    COMMANDS[sys.argv[1]](*sys.argv[2:])

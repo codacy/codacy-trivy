@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-Lists the codacy-trivy images that recent Codacy Self-hosted releases ship.
+"""Lists the codacy-trivy images that recent Codacy Self-hosted releases ship.
 
 scripts/refresh_self_hosted_image_dbs.sh rebuilds these images with fresh databases.
 
@@ -11,7 +10,8 @@ MAX_AGE_DAYS days and prints their images, one per line, without duplicates. Rel
 the annotation, Self-hosted 17.x and older, are skipped.
 
 The annotation is read from the repository index, or from the release's chart package when the
-index doesn't carry it. Packages are only downloaded from the index's own scheme and host.
+index doesn't carry it. Packages are only downloaded from the index's own scheme and host, and
+downloads go through an opener that only handles https (and file:// when the index is a file).
 
 CODACY_CHARTS_INDEX_URL overrides the index, for example with a file:// URL in tests.
 """
@@ -41,8 +41,25 @@ def origin(url):
     return parts.scheme, parts.netloc
 
 
+def opener():
+    # Only the schemes the index needs: no http, ftp or data, and file only for a file:// test index
+    handlers = [
+        urllib.request.HTTPSHandler(),
+        urllib.request.HTTPRedirectHandler(),
+        urllib.request.HTTPDefaultErrorHandler(),
+        urllib.request.HTTPErrorProcessor(),
+        urllib.request.UnknownHandler(),
+    ]
+    if origin(INDEX_URL)[0] == "file":
+        handlers.append(urllib.request.FileHandler())
+    director = urllib.request.OpenerDirector()
+    for handler in handlers:
+        director.add_handler(handler)
+    return director
+
+
 def fetch(url):
-    with urllib.request.urlopen(url, timeout=60) as response:
+    with opener().open(url, timeout=60) as response:
         data = response.read(MAX_DOWNLOAD_BYTES + 1)
     if len(data) > MAX_DOWNLOAD_BYTES:
         sys.exit(f"{url} is larger than {MAX_DOWNLOAD_BYTES} bytes")
@@ -69,25 +86,22 @@ def annotation_from_package(entry):
     return (metadata.get("annotations") or {}).get(ANNOTATION)
 
 
+def image_of(entry):
+    image = (entry.get("annotations") or {}).get(ANNOTATION) or annotation_from_package(entry)
+    if image and not IMAGE_PATTERN.match(image):
+        sys.exit(f"{CHART} {entry['version']}: unexpected {ANNOTATION} '{image}'")
+    return image
+
+
 def main():
     if origin(INDEX_URL)[0] not in ("https", "file"):
         sys.exit(f"{INDEX_URL}: the index must be an https:// URL (or file:// in tests)")
 
     index = yaml.safe_load(fetch(INDEX_URL))
     cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=MAX_AGE_DAYS)
+    recent = [entry for entry in index.get("entries", {}).get(CHART, []) if created_at(entry) >= cutoff]
 
-    images = set()
-    for entry in index.get("entries", {}).get(CHART, []):
-        if created_at(entry) < cutoff:
-            continue
-        image = (entry.get("annotations") or {}).get(ANNOTATION) or annotation_from_package(entry)
-        if not image:
-            continue
-        if not IMAGE_PATTERN.match(image):
-            sys.exit(f"{CHART} {entry['version']}: unexpected {ANNOTATION} '{image}'")
-        images.add(image)
-
-    for image in sorted(images):
+    for image in sorted({image_of(entry) for entry in recent} - {None, ""}):
         print(image)
 
 
