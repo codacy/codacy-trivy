@@ -30,18 +30,48 @@ def quoted(value):
     return f'"{escaped}"'
 
 
+def env_lines(env):
+    return [f"ENV {name}={quoted(value)}" for name, _, value in (variable.partition("=") for variable in env)]
+
+
+def label_lines(labels):
+    return [f"LABEL {quoted(name)}={quoted(value)}" for name, value in labels.items()]
+
+
+def expose_lines(ports):
+    return [f"EXPOSE {port}" for port in ports]
+
+
+def volume_lines(volumes):
+    return [f"VOLUME {json.dumps(sorted(volumes))}"]
+
+
+def plain(instruction):
+    def lines(value):
+        return [f"{instruction} {value}"]
+
+    return lines
+
+
+def exec_form(instruction):
+    def lines(value):
+        return [f"{instruction} {json.dumps(value)}"]
+
+    return lines
+
+
 # The image configuration the refreshed image restores, as Dockerfile instructions. ENTRYPOINT
 # comes before CMD, since ENTRYPOINT resets CMD.
 INSTRUCTIONS = {
-    "Env": lambda env: [f"ENV {name}={quoted(value)}" for name, _, value in (v.partition("=") for v in env)],
-    "Labels": lambda labels: [f"LABEL {quoted(name)}={quoted(value)}" for name, value in labels.items()],
-    "ExposedPorts": lambda ports: [f"EXPOSE {port}" for port in ports],
-    "Volumes": lambda volumes: [f"VOLUME {json.dumps(sorted(volumes))}"],
-    "WorkingDir": lambda directory: [f"WORKDIR {directory}"],
-    "User": lambda user: [f"USER {user}"],
-    "StopSignal": lambda signal: [f"STOPSIGNAL {signal}"],
-    "Entrypoint": lambda entrypoint: [f"ENTRYPOINT {json.dumps(entrypoint)}"],
-    "Cmd": lambda cmd: [f"CMD {json.dumps(cmd)}"],
+    "Env": env_lines,
+    "Labels": label_lines,
+    "ExposedPorts": expose_lines,
+    "Volumes": volume_lines,
+    "WorkingDir": plain("WORKDIR"),
+    "User": plain("USER"),
+    "StopSignal": plain("STOPSIGNAL"),
+    "Entrypoint": exec_form("ENTRYPOINT"),
+    "Cmd": exec_form("CMD"),
 }
 
 
