@@ -788,6 +788,46 @@ func TestFallbackSearchForLineNumber(t *testing.T) {
 	}
 }
 
+func TestFallbackSearchForLineNumber_MavenArtifactOnSeparateLines(t *testing.T) {
+	pom := `<project>
+    <dependencies>
+        <dependency>
+            <groupId>org.apache.dolphinscheduler</groupId>
+            <artifactId>dolphinscheduler-task-api</artifactId>
+            <version>3.2.1</version>
+        </dependency>
+    </dependencies>
+</project>`
+
+	testSet := map[string]struct {
+		pkgName            string
+		expectedLineNumber int
+	}{
+		"groupId:artifactId declared on separate lines": {
+			pkgName:            "org.apache.dolphinscheduler:dolphinscheduler-task-api",
+			expectedLineNumber: 5,
+		},
+		"maven artifact not declared in the file": {
+			pkgName:            "org.apache.dolphinscheduler:not-declared",
+			expectedLineNumber: 0,
+		},
+	}
+
+	for testName, testData := range testSet {
+		t.Run(testName, func(t *testing.T) {
+			srcDir := t.TempDir()
+			fileName := "pom.xml"
+			if err := os.WriteFile(filepath.Join(srcDir, fileName), []byte(pom), 0o600); err != nil {
+				assert.FailNow(t, "Failed to write pom.xml", err.Error())
+			}
+
+			lineNumber := fallbackSearchForLineNumber(srcDir, fileName, testData.pkgName)
+
+			assert.Equal(t, testData.expectedLineNumber, lineNumber)
+		})
+	}
+}
+
 func TestFallbackSearchForLineNumber_GoModStdlib(t *testing.T) {
 	type testData struct {
 		fileContents       string
