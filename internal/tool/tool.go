@@ -441,12 +441,6 @@ func fallbackSearchForLineNumber(sourceDir, fileName, pkgName string) int {
 	line := 1
 	goDirectiveLine := 0
 	isGoModStdLib := strings.HasSuffix(fileName, "go.mod") && pkgName == "stdlib"
-	// Maven names are "groupId:artifactId", but pom.xml declares them on separate lines,
-	// so the full name never appears in the file. Search for the artifactId element instead.
-	mavenArtifactTag := ""
-	if _, artifactID, found := strings.Cut(pkgName, ":"); found && artifactID != "" {
-		mavenArtifactTag = "<artifactId>" + artifactID + "</artifactId>"
-	}
 	for scanner.Scan() {
 		lineText := strings.TrimSpace(scanner.Text())
 
@@ -464,7 +458,7 @@ func fallbackSearchForLineNumber(sourceDir, fileName, pkgName string) int {
 			if strings.HasPrefix(lineText, "go ") {
 				goDirectiveLine = line
 			}
-		} else if strings.Contains(lineText, pkgName) || (mavenArtifactTag != "" && strings.Contains(lineText, mavenArtifactTag)) {
+		} else if strings.Contains(lineText, pkgName) {
 			return line
 		}
 		line++
