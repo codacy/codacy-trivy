@@ -220,7 +220,7 @@ func (t codacyTrivy) getVulnerabilities(ctx context.Context, report ptypes.Repor
 			purl := vuln.PkgIdentifier.PURL.ToString()
 			// If the line number is not available, use the fallback.
 			if value, ok := lineNumberByPurl[purl]; !ok || value == 0 {
-				lineNumberByPurl[purl] = fallbackSearchForLineNumber(toolExecution.SourceDir, result.Target, vuln.PkgName)
+				lineNumberByPurl[purl] = findLineForVulnerablePackage(toolExecution.SourceDir, result.Target, vuln.PkgID, vuln.PkgName, pkgByID, parentsByID)
 			}
 
 			// Find the smallest version increment that fixes a vulnerabillity
@@ -420,6 +420,51 @@ func filterIssuesFromKnownFiles(issues []codacy.Issue, knownFiles []string) []co
 			return issue.File == file
 		})
 	})
+}
+
+// maxAncestorLineSearches bounds how many parent packages are searched for a line number,
+// so large dependency graphs don't re-read the manifest once per ancestor without limit.
+const maxAncestorLineSearches = 50
+
+// findLineForVulnerablePackage returns the line for a vulnerable package in fileName.
+//
+// The package itself is searched first. A transitive dependency is usually not declared in the
+// manifest, so the search then walks up the dependency graph (nearest parents first) and uses the
+// line of the first ancestor declared in the file: the direct dependency that pulls it in.
+// Returns 0 if neither the package nor any ancestor is found.
+func findLineForVulnerablePackage(sourceDir, fileName, pkgID, pkgName string, pkgByID map[string]ftypes.Package, parentsByID map[string][]string) int {
+	if line := fallbackSearchForLineNumber(sourceDir, fileName, pkgName); line > 0 {
+		return line
+	}
+
+	visited := map[string]bool{pkgID: true}
+	queue := []string{pkgID}
+	searched := 0
+	for len(queue) > 0 && searched < maxAncestorLineSearches {
+		currentID := queue[0]
+		queue = queue[1:]
+		for _, parentID := range parentsByID[currentID] {
+			if visited[parentID] {
+				continue
+			}
+			visited[parentID] = true
+			queue = append(queue, parentID)
+
+			parent, ok := pkgByID[parentID]
+			if !ok || parent.Name == "" {
+				continue
+			}
+			searched++
+			if line := fallbackSearchForLineNumber(sourceDir, fileName, parent.Name); line > 0 {
+				return line
+			}
+			if searched >= maxAncestorLineSearches {
+				break
+			}
+		}
+	}
+
+	return 0
 }
 
 // If the line number is not available in the Trivy result, try to find it in the source file.
