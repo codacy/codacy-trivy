@@ -450,8 +450,10 @@ func findLineForVulnerablePackage(sourceDir, fileName, pkgID, pkgName string, pk
 			visited[parentID] = true
 			queue = append(queue, parentID)
 
+			// The root project is a parent of every direct dependency, and its artifactId usually sits
+			// near the top of the manifest, so it must never be used as the line of a dependency.
 			parent, ok := pkgByID[parentID]
-			if !ok || parent.Name == "" {
+			if !ok || parent.Name == "" || parent.Relationship == ftypes.RelationshipRoot {
 				continue
 			}
 			searched++

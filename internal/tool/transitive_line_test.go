@@ -102,3 +102,26 @@ func TestFindLineForVulnerablePackage(t *testing.T) {
 		assert.Equal(t, 0, line)
 	})
 }
+
+func TestFindLineForVulnerablePackage_SkipsRootProject(t *testing.T) {
+	// The pom declares the project's own artifactId on line 3 (inside <project>, before any dependency).
+	// A transitive vuln whose direct parent is not declared in this file must not be attributed to the project's line.
+	pom := `<project>
+    <modelVersion>4.0.0</modelVersion>
+    <artifactId>my-app</artifactId>
+    <dependencies>
+    </dependencies>
+</project>`
+	srcDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(srcDir, "pom.xml"), []byte(pom), 0o600); err != nil {
+		assert.FailNow(t, "Failed to write pom.xml", err.Error())
+	}
+	root := ftypes.Package{ID: "root", Name: "com.example:my-app", Relationship: ftypes.RelationshipRoot, DependsOn: []string{"direct"}}
+	direct := ftypes.Package{ID: "direct", Name: "com.example:direct", DependsOn: []string{"vuln"}}
+	vuln := ftypes.Package{ID: "vuln", Name: "com.example:vuln"}
+	pkgByID, parentsByID := graph(root, direct, vuln)
+
+	line := findLineForVulnerablePackage(srcDir, "pom.xml", "vuln", "com.example:vuln", pkgByID, parentsByID)
+
+	assert.Equal(t, 0, line)
+}
