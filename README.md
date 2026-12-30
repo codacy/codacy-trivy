@@ -58,6 +58,8 @@ The latest version of this docker image will be updated daily with new versions 
 
 For example, if the latest tag is `1.2.3`, then each day the image content for that tag is updated.
 
+The same update also refreshes, over their tags, the versions that recent Codacy Self-hosted releases ship. Each release records its version in the `codacy.com/trivy-image` annotation of its chart, and every release published in the last 6 months keeps fresh databases ([`scripts/refresh_self_hosted_image_dbs.sh`](scripts/refresh_self_hosted_image_dbs.sh)).
+
 If you're using this docker image please guarantee that you're always using the latest version, and that you always pull the image, to make sure you're not exposed to new vulnerabilities.
 
 The `latest` tag is also available but you should avoid using it, as it is harder to track which version of the image is running and more difficult to roll back properly.

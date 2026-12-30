@@ -209,3 +209,14 @@ workflows:
           requires:
             - install_trivy_and_download_dbs
             - build_openssf_malicious_package_index
+      # Codacy Self-hosted releases from the last 6 months get fresh databases in the codacy-trivy
+      # version each one ships, on Docker Hub, where Self-hosted installs pull it from.
+      - codacy/publish_docker:
+          name: refresh_dbs_dockerhub_self_hosted
+          context: CodacyDocker
+          cmd: |
+            echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+            scripts/refresh_self_hosted_image_dbs.sh
+          requires:
+            - install_trivy_and_download_dbs
+            - build_openssf_malicious_package_index
